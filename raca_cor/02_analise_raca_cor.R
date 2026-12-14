@@ -22,7 +22,7 @@
 # Saídas:  saidas/raca_cor/*.csv e saidas/raca_cor/fig_incidencia_raca.png
 # Pacotes: dplyr, tidyr, lubridate, read.dbc, ggplot2
 # ------------------------------------------------------------------------------
-setwd("C:/Users/MARCOS.ANTUNES/OneDrive - PUCRS - BR/Documentações - Marcos/Área de Trabalho/Meus artigos/Coqueluche/artigo_coqueluche_2024")
+if (dir.exists("C:/caminho/para/artigo_coqueluche_2024")) setwd("C:/caminho/para/artigo_coqueluche_2024")  # ajuste para a pasta do projeto
 
 suppressMessages({library(dplyr); library(tidyr); library(lubridate); library(ggplot2)})
 SAI <- "saidas/raca_cor"; dir.create(SAI, showWarnings = FALSE, recursive = TRUE)
@@ -112,16 +112,23 @@ write.csv(casos |> count(periodo, raca) |> group_by(periodo) |> mutate(pct = rou
 agg <- casos |> group_by(uf, periodo, faixa, raca) |>
   summarise(casos = n(), hosp = sum(hosp), obitos = sum(obito), lab = sum(lab), .groups = "drop")
 
-# redistribuição dos casos com raça/cor ignorada (na proporção dos informados da mesma UF, período e faixa)
+# redistribuição dos casos com raça/cor ignorada (na proporção dos casos informados da mesma UF, período e faixa);
+# cada caso redistribuído leva consigo seus desfechos (internação, óbito, confirmação laboratorial), de modo que a
+# mesma fração é aplicada a todos os desfechos e nenhum grupo fica com mais internações ou óbitos do que casos
 redistribuir <- function(agg) {
   ign <- agg |> filter(raca == "Ignorada") |> select(uf, periodo, faixa, ci = casos, hi = hosp, oi = obitos, li = lab)
-  inf <- agg |> filter(raca != "Ignorada") |> group_by(uf, periodo, faixa) |>
-    mutate(pc = casos / sum(casos), ph = ifelse(sum(hosp) > 0, hosp / sum(hosp), pc),
-           po = ifelse(sum(obitos) > 0, obitos / sum(obitos), pc), pl = ifelse(sum(lab) > 0, lab / sum(lab), pc)) |> ungroup()
+  inf <- agg |> filter(raca != "Ignorada") |> group_by(uf, periodo, faixa) |> mutate(pc = casos / sum(casos)) |> ungroup()
+  # células sem nenhum caso com raça/cor informada: ignorados distribuídos pela composição da UF no período (todas as faixas)
+  sem_inf <- ign |> anti_join(inf |> distinct(uf, periodo, faixa), by = c("uf", "periodo", "faixa")) |>
+    inner_join(agg |> filter(raca != "Ignorada") |> group_by(uf, periodo, raca) |> summarise(n = sum(casos), .groups = "drop") |>
+                 group_by(uf, periodo) |> mutate(pc = n / sum(n)) |> ungroup() |> select(-n), by = c("uf", "periodo"),
+               relationship = "many-to-many") |>
+    transmute(uf, periodo, faixa, raca, casos = ci * pc, hosp = hi * pc, obitos = oi * pc, lab = li * pc)
   inf |> left_join(ign, by = c("uf", "periodo", "faixa")) |>
     mutate(across(c(ci, hi, oi, li), ~ coalesce(.x, 0)),
-           casos = casos + ci * pc, hosp = hosp + hi * ph, obitos = obitos + oi * po, lab = lab + li * pl) |>
-    select(uf, periodo, faixa, raca, casos, hosp, obitos, lab)
+           casos = casos + ci * pc, hosp = hosp + hi * pc, obitos = obitos + oi * pc, lab = lab + li * pc) |>
+    select(uf, periodo, faixa, raca, casos, hosp, obitos, lab) |>
+    bind_rows(sem_inf) |> group_by(uf, periodo, faixa, raca) |> summarise(across(c(casos, hosp, obitos, lab), sum), .groups = "drop")
 }
 dados <- list(Principal = redistribuir(agg), `Excluindo ignorados` = agg |> filter(raca != "Ignorada"))
 
@@ -166,7 +173,11 @@ for (cen in names(dados)) {
   }
 }
 taxas <- bind_rows(resultados) |> mutate(faixa = recode(faixa, !!!FAIXAS)) |> mutate(across(where(is.numeric), ~ round(.x, 2)))
-rrs <- bind_rows(modelos) |> mutate(across(where(is.numeric), ~ round(.x, 2)))
+# razões com zero eventos em um dos grupos não são estimáveis
+rrs <- bind_rows(modelos) |>
+  mutate(nao_estimavel = !is.finite(hi) | !is.finite(lo) | hi / lo > 1e3,
+         across(c(rr, lo, hi), ~ ifelse(nao_estimavel, NA, .x))) |>
+  select(-nao_estimavel) |> mutate(across(where(is.numeric), ~ round(.x, 2)))
 write.csv(taxas, file.path(SAI, "taxas_raca.csv"), row.names = FALSE)
 write.csv(rrs, file.path(SAI, "razoes_taxas_raca.csv"), row.names = FALSE)
 write.csv(nr |> group_by(ano) |> summarise(pct_ignorada = round(100 * sum(nv[raca == "Ignorada"]) / sum(nv), 1)),

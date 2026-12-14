@@ -14,7 +14,7 @@
 # Tempo estimado: 1 a 3 horas, conforme a conexão (cerca de 540 arquivos).
 # Pacotes: read.dbc, dplyr
 # ------------------------------------------------------------------------------
-setwd("C:/Users/MARCOS.ANTUNES/OneDrive - PUCRS - BR/Documentações - Marcos/Área de Trabalho/Meus artigos/Coqueluche/artigo_coqueluche_2024")
+if (dir.exists("C:/caminho/para/artigo_coqueluche_2024")) setwd("C:/caminho/para/artigo_coqueluche_2024")  # ajuste para a pasta do projeto
 
 if (!requireNamespace("read.dbc", quietly = TRUE)) install.packages("read.dbc")
 library(dplyr)
